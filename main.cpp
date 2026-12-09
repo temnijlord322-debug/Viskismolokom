@@ -5,6 +5,9 @@
 #include <stdlib.h>
 #include <vector>
 
+#pragma comment(lib, "user32.lib")
+#pragma comment(lib, "gdi32.lib")
+
 #define SCREEN_W 800
 #define SCREEN_H 600
 #define MAP_W 24
@@ -24,73 +27,39 @@ struct Texture {
     }
 };
 
-Texture texBrick(64, 64);
-Texture texGrass(64, 64);
-Texture texShop(64, 64);
-Texture texLab(64, 64);
-Texture texDealer(64, 64);
-Texture texWeapon(64, 64);
-Texture texEnemy(64, 64);
+Texture texBrick(64, 64), texGrass(64, 64), texShop(64, 64), texLab(64, 64), texDealer(64, 64), texWeapon(64, 64), texEnemy(64, 64);
 
 void GenerateTextures() {
-    // Кирпич
     for (int y = 0; y < 64; y++) for (int x = 0; x < 64; x++) {
         bool mortar = (y % 16 < 2) || ((x + (y / 16) * 16) % 32 < 2);
         texBrick.pixels[y*64+x] = mortar ? RGB(100,100,100) : RGB(150 + rand()%30, 50, 50);
-    }
-    // Трава
-    for (int y = 0; y < 64; y++) for (int x = 0; x < 64; x++) 
         texGrass.pixels[y*64+x] = RGB(30 + rand()%20, 100 + rand()%40, 30);
-    // Магазин (желтый с полками)
-    for (int y = 0; y < 64; y++) for (int x = 0; x < 64; x++) 
         texShop.pixels[y*64+x] = ((x % 16 < 4) && (y > 10 && y < 54)) ? RGB(200,200,200) : RGB(200, 180, 0);
-    // Лаба (синяя с колбами)
-    for (int y = 0; y < 64; y++) for (int x = 0; x < 64; x++) {
         bool flask = (x-32)*(x-32) + (y-32)*(y-32) < 400;
         texLab.pixels[y*64+x] = flask ? RGB(0, 255, 255) : RGB(0, 0, 150);
-    }
-    // Сбыт (красный с решеткой)
-    for (int y = 0; y < 64; y++) for (int x = 0; x < 64; x++) {
         bool grill = (x % 8 < 2) || (y % 8 < 2);
         texDealer.pixels[y*64+x] = grill ? RGB(50,50,50) : RGB(180, 0, 0);
-    }
-    // Оружие (пистолет)
-    for (int y = 0; y < 64; y++) for (int x = 0; x < 64; x++) {
         bool gun = (x > 20 && x < 50 && y > 10 && y < 30) || (x > 25 && x < 40 && y >= 30);
-        texWeapon.pixels[y*64+x] = gun ? RGB(80,80,80) : 0; // 0 - прозрачный
-    }
-    // Враг (мент)
-    for (int y = 0; y < 64; y++) for (int x = 0; x < 64; x++) {
+        texWeapon.pixels[y*64+x] = gun ? RGB(80,80,80) : 0;
         bool body = (x > 15 && x < 48 && y > 20);
         bool head = (x-32)*(x-32) + (y-15)*(y-15) < 100;
-        if (body) texEnemy.pixels[y*64+x] = RGB(50, 50, 150); // Синяя форма
-        else if (head) texEnemy.pixels[y*64+x] = RGB(255, 200, 150); // Лицо
-        else texEnemy.pixels[y*64+x] = 0;
+        texEnemy.pixels[y*64+x] = body ? RGB(50, 50, 150) : (head ? RGB(255, 200, 150) : 0);
     }
 }
 
-// --- МИР ---
 struct Player {
-    float x = 12.0f, y = 12.0f;
-    float angle = 0.0f;
+    float x = 12.0f, y = 12.0f, angle = 0.0f;
     int hp = 100, money = 500, seeds = 0, weed = 0, chem = 0, heat = 0;
     float bobTimer = 0.0f, shootAnim = 0.0f;
     bool isDead = false;
 };
-
-struct Enemy {
-    float x, y, angle;
-    int hp;
-    bool alive;
-    float shootTimer;
-};
+struct Enemy { float x, y, angle; int hp; bool alive; float shootTimer; };
 
 Player p;
 std::vector<Enemy> enemies;
 bool keys[256] = { false };
 bool showPhone = false;
 
-// 1-кирпич, 2-магазин, 3-лаба, 4-сбыт, 5-трава
 int map[MAP_H][MAP_W] = {
     {1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1},
     {1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1},
@@ -105,12 +74,12 @@ int map[MAP_H][MAP_W] = {
     {1,0,0,0,0,1,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,1},
     {1,0,0,0,0,1,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,1},
     {1,0,0,0,0,1,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,1},
-    {1,0,0,0,0,1,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,1},
     {1,0,0,0,0,1,1,1,1,1,0,0,1,1,1,1,0,0,0,0,0,0,0,1},
     {1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1},
     {1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1},
     {1,0,4,0,4,0,4,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1},
     {1,0,5,0,5,0,5,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1},
+    {1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1},
     {1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1},
     {1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1},
     {1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1},
@@ -141,7 +110,6 @@ void ResetGame() {
 void Shoot() {
     if (p.shootAnim > 0) return;
     p.shootAnim = 0.2f;
-    // Попадание по врагу (упрощенно - если враг в прицеле)
     for (auto& e : enemies) {
         if (!e.alive) continue;
         float dx = e.x - p.x, dy = e.y - p.y;
@@ -175,24 +143,22 @@ void Update(float dt) {
     if (p.shootAnim > 0) p.shootAnim -= dt;
     if (keys[VK_SPACE]) Shoot();
 
-    // Взаимодействие
     if (keys['E']) {
         keys['E'] = false;
         int mx = (int)(p.x + sin(p.angle) * 1.5f);
         int my = (int)(p.y + cos(p.angle) * 1.5f);
         if (mx >= 0 && mx < MAP_W && my >= 0 && my < MAP_H) {
             int tile = map[my][mx];
-            if (tile == 2 && p.money >= 100) { p.money -= 100; p.seeds += 5; } // Магаз
-            if (tile == 3 && p.weed >= 5) { p.weed -= 5; p.chem += 1; p.heat += 5; } // Лаба
-            if (tile == 4 && (p.weed > 0 || p.chem > 0)) { // Сбыт
+            if (tile == 2 && p.money >= 100) { p.money -= 100; p.seeds += 5; }
+            if (tile == 3 && p.weed >= 5) { p.weed -= 5; p.chem += 1; p.heat += 5; }
+            if (tile == 4 && (p.weed > 0 || p.chem > 0)) {
                 p.money += (p.weed * 50) + (p.chem * 200);
                 p.weed = 0; p.chem = 0; p.heat += 15;
             }
-            if (tile == 5 && p.seeds > 0) { p.seeds--; p.weed += 2; } // Грядка (упрощенно)
+            if (tile == 5 && p.seeds > 0) { p.seeds--; p.weed += 2; }
         }
     }
 
-    // Враги
     for (auto& e : enemies) {
         if (!e.alive) continue;
         float dx = p.x - e.x, dy = p.y - e.y;
@@ -220,7 +186,6 @@ COLORREF GetTexPixel(int tile, int x, int y) {
     return RGB(100,100,100);
 }
 
-// Рендер 3D
 void Render(HDC hdc) {
     if (p.isDead) {
         HBRUSH dead = CreateSolidBrush(RGB(0,0,0));
@@ -237,8 +202,7 @@ void Render(HDC hdc) {
         float rayAngle = p.angle - (FOV/2.0f) + ((float)x / SCREEN_W) * FOV;
         float rx = sin(rayAngle), ry = cos(rayAngle);
         
-        float dist = 0; bool hit = false; int tile = 0;
-        float wallX = 0;
+        float dist = 0; bool hit = false; int tile = 0; float wallX = 0;
         while (!hit && dist < 20.0f) {
             dist += 0.02f;
             int mx = (int)(p.x + rx * dist);
@@ -258,7 +222,6 @@ void Render(HDC hdc) {
             int texY = ((d * 64) / lineH) / 256;
             COLORREF col = GetTexPixel(tile, texX, texY);
             
-            // Затемнение по дистанции
             int r = GetRValue(col), g = GetGValue(col), b = GetBValue(col);
             float shade = 1.0f - (dist / 20.0f);
             if (shade < 0) shade = 0;
@@ -268,7 +231,6 @@ void Render(HDC hdc) {
         }
     }
 
-    // Рендер спрайтов (врагов)
     for (auto& e : enemies) {
         if (!e.alive) continue;
         float dx = e.x - p.x, dy = e.y - p.y;
@@ -287,7 +249,7 @@ void Render(HDC hdc) {
                     int texX = x * 64 / spriteW;
                     int texY = y * 64 / spriteH;
                     COLORREF col = texEnemy.Get(texX, texY);
-                    if (col != 0) { // Прозрачность
+                    if (col != 0) { 
                         float shade = 1.0f - (dist / 20.0f);
                         int r = GetRValue(col) * shade;
                         int g = GetGValue(col) * shade;
@@ -299,19 +261,15 @@ void Render(HDC hdc) {
         }
     }
 
-    // Оружие (Анимация)
     int gunY = SCREEN_H - 150 + (int)(sin(p.bobTimer) * 10.0f);
     if (p.shootAnim > 0) gunY -= 20;
     for (int y = 0; y < 64; y++) {
         for (int x = 0; x < 64; x++) {
             COLORREF col = texWeapon.Get(x, y);
-            if (col != 0) {
-                SetPixel(hdc, SCREEN_W/2 + 50 + x, gunY + y, col);
-            }
+            if (col != 0) SetPixel(hdc, SCREEN_W/2 + 50 + x, gunY + y, col);
         }
     }
 
-    // UI
     SetBkMode(hdc, TRANSPARENT); SetTextColor(hdc, RGB(255,255,255));
     char buf[256];
     sprintf(buf, "HP: %d | $%d | SEEDS: %d | WEED: %d | CHEM: %d | HEAT: %d%%", p.hp, p.money, p.seeds, p.weed, p.chem, p.heat);
