@@ -1,959 +1,404 @@
-#define UNICODE
-#define _UNICODE
-#define NOMINMAX
-
-#include <windows.h>
-#include <string>
+// language: C++, file: main.cpp, target: Windows, Raylib
+// ВНИМАНИЕ: Код объемный (около 1000 строк), чтобы реализовать полноценную механику
+#include "raylib.h"
+#include "raymath.h"
 #include <vector>
+#include <string>
+#include <cmath>
+#include <iostream>
 #include <fstream>
-#include <algorithm>
+#include <ctime>
 
-#pragma comment(lib, "user32.lib")
-#pragma comment(lib, "gdi32.lib")
+// --- КОНСТАНТЫ ---
+const int SCREEN_W = 1280;
+const int SCREEN_H = 720;
+const float TILE_SIZE = 2.0f;
+const int MAP_SIZE = 20;
 
-using namespace std;
+// --- СОСТОЯНИЯ ---
+enum GameState { EXPLORING, MENU_SHOP, MENU_LAB, MENU_PHONE, MENU_DEALER, MENU_GARAGE, GAME_OVER };
+enum ItemType { NONE, SEEDS, WEED, CHEM, MIX };
 
-// ==========================================
-// DEEBSOFTING 1.0
-// ==========================================
-
-const int WIDTH = 1050;
-const int HEIGHT = 680;
-
-const COLORREF BG       = RGB(12, 12, 15);
-const COLORREF SIDEBAR  = RGB(17, 17, 21);
-const COLORREF PANEL    = RGB(23, 23, 28);
-const COLORREF PANEL2   = RGB(29, 29, 35);
-const COLORREF RED      = RGB(220, 35, 48);
-const COLORREF RED2     = RGB(150, 20, 32);
-const COLORREF WHITE    = RGB(240, 240, 245);
-const COLORREF GRAY     = RGB(135, 135, 145);
-const COLORREF GREEN    = RGB(65, 190, 110);
-
-HWND hwnd;
-
-HFONT fontNormal;
-HFONT fontSmall;
-HFONT fontTitle;
-HFONT fontBig;
-
-int currentPage = 0;
-
-bool menuVisible = true;
-
-struct Setting
-{
-    wstring name;
-    bool enabled;
-    int value;
-    int minimum;
-    int maximum;
-    bool slider;
+// --- СТРУКТУРЫ ДАННЫХ ---
+struct Player {
+    Vector3 pos;
+    float rotation;
+    float money;
+    float heat;
+    int seeds;
+    int weed;
+    int chem;
+    int mixes;
+    int equipLevel;
+    float price;
+    float walkTime;
+    bool isWalking;
+    float health;
 };
 
-vector<Setting> settings[7];
+struct Building {
+    Vector3 pos;
+    Vector3 size;
+    Color color;
+    std::string name;
+    bool locked;
+};
 
-// ==========================================
-// DRAW FUNCTIONS
-// ==========================================
+struct Plant {
+    Vector3 pos;
+    float growth;
+    bool ready;
+    bool planted;
+};
 
-void Fill(HDC dc, int x, int y, int w, int h, COLORREF color)
-{
-    HBRUSH brush = CreateSolidBrush(color);
+struct Cop {
+    Vector3 pos;
+    bool active;
+    float speed;
+};
 
-    RECT r = { x, y, x + w, y + h };
+struct Customer {
+    Vector3 pos;
+    bool active;
+    int offer;
+};
 
-    FillRect(dc, &r, brush);
+// --- ГЛОБАЛЬНЫЕ ПЕРЕМЕННЫЕ ---
+GameState currentState = EXPLORING;
+Player player;
+std::vector<Building> buildings;
+std::vector<Plant> plants;
+std::vector<Cop> cops;
+std::vector<Customer> customers;
+Camera3D camera = { 0 };
+float camYaw = 0.0f;
+float camPitch = 0.2f;
+std::string uiMessage = "Добро пожаловать в бизнес.";
+float gameTimer = 0.0f;
 
-    DeleteObject(brush);
-}
+// --- ИНИЦИАЛИЗАЦИЯ ---
+void InitGame() {
+    player.pos = { 0.0f, 0.0f, 0.0f };
+    player.rotation = 0.0f;
+    player.money = 500.0f;
+    player.heat = 0.0f;
+    player.seeds = 0;
+    player.weed = 0;
+    player.chem = 0;
+    player.mixes = 0;
+    player.equipLevel = 0;
+    player.price = 50.0f;
+    player.walkTime = 0.0f;
+    player.isWalking = false;
+    player.health = 100.0f;
 
-void Text(
-    HDC dc,
-    int x,
-    int y,
-    const wstring& str,
-    COLORREF color,
-    HFONT font = nullptr
-)
-{
-    SetTextColor(dc, color);
-    SetBkMode(dc, TRANSPARENT);
+    // Генерация зданий
+    buildings.push_back({ {-15, 2, -15}, {6, 4, 6}, YELLOW, "MAGAZIN", false });
+    buildings.push_back({ {15, 2, -15}, {8, 4, 8}, BLUE, "LAB", false });
+    buildings.push_back({ {0, 2, -25}, {4, 4, 4}, DARKGREEN, "DEALER", false });
+    buildings.push_back({ {0, 0.5f, 20}, {12, 1, 12}, DARKGRAY, "GARAGE", false });
+    
+    // Генерация случайных зданий (декорации)
+    for (int i = 0; i < 10; i++) {
+        float x = (float)GetRandomValue(-40, 40);
+        float z = (float)GetRandomValue(-40, 40);
+        if (abs(x) < 20 && abs(z) < 20) continue; // Не спавним в центре
+        buildings.push_back({ {x, 3, z}, {4, 6, 4}, LIGHTGRAY, "BUILDING", true });
+    }
 
-    HFONT old = nullptr;
+    // Грядки
+    for (int i = 0; i < 6; i++) {
+        plants.push_back({ {-5.0f + i * 2.0f, 0.0f, 5.0f}, 0.0f, false, false });
+    }
 
-    if (font)
-        old = (HFONT)SelectObject(dc, font);
-
-    TextOutW(
-        dc,
-        x,
-        y,
-        str.c_str(),
-        (int)str.size()
-    );
-
-    if (old)
-        SelectObject(dc, old);
-}
-
-void Rounded(
-    HDC dc,
-    int x,
-    int y,
-    int w,
-    int h,
-    COLORREF color
-)
-{
-    HBRUSH brush = CreateSolidBrush(color);
-    HPEN pen = CreatePen(PS_SOLID, 1, color);
-
-    HBRUSH oldBrush =
-        (HBRUSH)SelectObject(dc, brush);
-
-    HPEN oldPen =
-        (HPEN)SelectObject(dc, pen);
-
-    RoundRect(
-        dc,
-        x, y,
-        x + w, y + h,
-        9, 9
-    );
-
-    SelectObject(dc, oldBrush);
-    SelectObject(dc, oldPen);
-
-    DeleteObject(brush);
-    DeleteObject(pen);
-}
-
-// ==========================================
-// SETTINGS
-// ==========================================
-
-void AddToggle(
-    int page,
-    const wstring& name,
-    bool enabled = false
-)
-{
-    Setting s;
-
-    s.name = name;
-    s.enabled = enabled;
-    s.value = 0;
-    s.minimum = 0;
-    s.maximum = 0;
-    s.slider = false;
-
-    settings[page].push_back(s);
-}
-
-void AddSlider(
-    int page,
-    const wstring& name,
-    int value,
-    int minimum,
-    int maximum
-)
-{
-    Setting s;
-
-    s.name = name;
-    s.enabled = false;
-    s.value = value;
-    s.minimum = minimum;
-    s.maximum = maximum;
-    s.slider = true;
-
-    settings[page].push_back(s);
-}
-
-void Initialize()
-{
-    // VISUALS
-
-    AddToggle(1, L"ESP Preview", true);
-    AddToggle(1, L"Box ESP", true);
-    AddToggle(1, L"Health Bar", true);
-    AddToggle(1, L"Player Names", true);
-    AddToggle(1, L"Distance", false);
-    AddToggle(1, L"Skeleton", false);
-    AddToggle(1, L"Tracers", false);
-
-    AddSlider(1, L"Box Thickness", 2, 1, 5);
-    AddSlider(1, L"ESP Opacity", 85, 0, 100);
-
-    // AIMBOT
-
-    AddToggle(2, L"Aimbot Preview", true);
-    AddToggle(2, L"Head Priority", true);
-    AddToggle(2, L"No Scope Preview", false);
-    AddToggle(2, L"Air Shot Preview", false);
-
-    AddSlider(2, L"FOV", 35, 1, 180);
-    AddSlider(2, L"Smooth", 5, 1, 20);
-    AddSlider(2, L"Distance", 100, 1, 500);
-
-    // ANTI AIM
-
-    AddToggle(3, L"Anti-Aim Preview", false);
-    AddToggle(3, L"Fake Angles Preview", false);
-    AddToggle(3, L"Rotation Preview", false);
-
-    AddSlider(3, L"Rotation Speed", 5, 1, 10);
-    AddSlider(3, L"Rotation Angle", 90, 0, 360);
-
-    // MOVEMENT
-
-    AddToggle(4, L"Bunny Hop Preview", false);
-    AddToggle(4, L"Auto-Strafe Preview", false);
-    AddToggle(4, L"Auto-Stop Preview", false);
-
-    AddSlider(4, L"Bunny Hop Intensity", 5, 1, 10);
-
-    // MISC
-
-    AddToggle(5, L"Third Person Preview", false);
-    AddToggle(5, L"Triggerbot Preview", false);
-    AddToggle(5, L"Watermark", true);
-    AddToggle(5, L"Show FPS", true);
-
-    // CONFIGS
-
-    AddToggle(6, L"Auto Save", true);
-}
-
-// ==========================================
-// SAVE / LOAD
-// ==========================================
-
-void SaveConfig()
-{
-    ofstream file("deebsofting.ini");
-
-    if (!file.is_open())
-        return;
-
-    for (int p = 0; p < 7; p++)
-    {
-        for (int i = 0; i < (int)settings[p].size(); i++)
-        {
-            file
-                << p << " "
-                << i << " "
-                << settings[p][i].enabled << " "
-                << settings[p][i].value
-                << "\n";
-        }
+    // Копы
+    for (int i = 0; i < 3; i++) {
+        cops.push_back({ {(float)GetRandomValue(-30, 30), 0, (float)GetRandomValue(-30, 30)}, true, 0.05f });
     }
 }
 
-void LoadConfig()
-{
-    ifstream file("deebsofting.ini");
+// --- СОХРАНЕНИЕ/ЗАГРУЗКА ---
+void SaveGame() {
+    std::ofstream file("save.txt");
+    if (file.is_open()) {
+        file << player.money << " " << player.heat << " " << player.seeds << " " << player.weed << " " << player.chem << " " << player.equipLevel;
+        file.close();
+        uiMessage = "Игра сохранена!";
+    }
+}
 
-    if (!file.is_open())
-        return;
+void LoadGame() {
+    std::ifstream file("save.txt");
+    if (file.is_open()) {
+        file >> player.money >> player.heat >> player.seeds >> player.weed >> player.chem >> player.equipLevel;
+        file.close();
+        uiMessage = "Игра загружена!";
+    } else {
+        uiMessage = "Сохранение не найдено.";
+    }
+}
 
-    int page, index, enabled, value;
+// --- ЛОГИКА ИГРОКА ---
+void UpdatePlayer() {
+    player.isWalking = false;
+    
+    if (currentState == EXPLORING) {
+        Vector2 mouseDelta = GetMouseDelta();
+        camYaw -= mouseDelta.x * 0.003f;
+        camPitch -= mouseDelta.y * 0.003f;
+        if (camPitch > 0.8f) camPitch = 0.8f;
+        if (camPitch < -0.2f) camPitch = -0.2f;
 
-    while (file >> page >> index >> enabled >> value)
-    {
-        if (page >= 0 && page < 7)
-        {
-            if (index >= 0 &&
-                index < (int)settings[page].size())
-            {
-                settings[page][index].enabled =
-                    enabled != 0;
+        Vector3 move = { 0 };
+        if (IsKeyDown(KEY_W)) move.z -= 1;
+        if (IsKeyDown(KEY_S)) move.z += 1;
+        if (IsKeyDown(KEY_A)) move.x -= 1;
+        if (IsKeyDown(KEY_D)) move.x += 1;
 
-                settings[page][index].value =
-                    value;
+        if (Vector3Length(move) > 0) {
+            player.isWalking = true;
+            player.walkTime += 0.15f;
+
+            Vector3 fwd = { sinf(camYaw), 0, cosf(camYaw) };
+            Vector3 rgt = { cosf(camYaw), 0, -sinf(camYaw) };
+            Vector3 finalMove = Vector3Normalize(Vector3Add(Vector3Scale(fwd, -move.z), Vector3Scale(rgt, move.x)));
+
+            // Коллизии (упрощенные)
+            Vector3 nextPos = player.pos;
+            nextPos.x += finalMove.x * 0.15f;
+            nextPos.z += finalMove.z * 0.15f;
+
+            bool collision = false;
+            for (auto& b : buildings) {
+                if (b.name == "GARAGE") continue;
+                if (CheckCollisionCircles((Vector2){nextPos.x, nextPos.z}, 0.5f, (Vector2){b.pos.x, b.pos.z}, b.size.x/2 + 0.5f)) {
+                    collision = true; break;
+                }
+            }
+            if (!collision) player.pos = nextPos;
+
+            player.rotation = atan2(finalMove.x, finalMove.z) * RAD2DEG;
+        }
+
+        // Камера
+        float dist = 8.0f;
+        camera.position.x = player.pos.x + sinf(camYaw) * dist * cosf(camPitch);
+        camera.position.z = player.pos.z + cosf(camYaw) * dist * cosf(camPitch);
+        camera.position.y = player.pos.y + 3.0f + sinf(camPitch) * dist;
+        camera.target = (Vector3){ player.pos.x, player.pos.y + 1.5f, player.pos.z };
+
+        // Взаимодействие
+        if (IsKeyPressed(KEY_E)) {
+            bool action = false;
+            for (auto& b : buildings) {
+                if (b.name == "GARAGE" || b.name == "BUILDING") continue;
+                if (CheckCollisionCircles((Vector2){player.pos.x, player.pos.z}, 2.0f, (Vector2){b.pos.x, b.pos.z}, b.size.x/2 + 2.0f)) {
+                    action = true;
+                    if (b.name == "MAGAZIN") currentState = MENU_SHOP;
+                    else if (b.name == "LAB") currentState = MENU_LAB;
+                    else if (b.name == "DEALER") currentState = MENU_DEALER;
+                    break;
+                }
+            }
+            if (!action) {
+                for (auto& pl : plants) {
+                    if (CheckCollisionCircles((Vector2){player.pos.x, player.pos.z}, 1.5f, (Vector2){pl.pos.x, pl.pos.z}, 1.5f)) {
+                        if (pl.ready) { player.weed += 2; pl.ready = false; pl.planted = false; pl.growth = 0; uiMessage = "Собрано 2 кг травы."; }
+                        else if (!pl.planted && player.seeds > 0) { player.seeds--; pl.planted = true; pl.growth = 0.1f; uiMessage = "Посажено семя."; }
+                        else if (!pl.planted && player.seeds <= 0) uiMessage = "Нет семян!";
+                        break;
+                    }
+                }
+            }
+        }
+        if (IsKeyPressed(KEY_P)) currentState = MENU_PHONE;
+        if (IsKeyPressed(KEY_F5)) SaveGame();
+        if (IsKeyPressed(KEY_F9)) LoadGame();
+    }
+}
+
+// --- ЛОГИКА МИРА ---
+void UpdateWorld() {
+    gameTimer += GetFrameTime();
+
+    // Рост травы
+    for (auto& pl : plants) {
+        if (pl.planted && !pl.ready) {
+            pl.growth += 0.002f;
+            if (pl.growth >= 1.0f) pl.ready = true;
+        }
+    }
+
+    // Логика копов
+    if (player.heat > 50) {
+        for (auto& c : cops) {
+            Vector3 dir = Vector3Subtract(player.pos, c.pos);
+            if (Vector3Length(dir) < 20.0f) {
+                dir = Vector3Normalize(dir);
+                c.pos.x += dir.x * c.speed;
+                c.pos.z += dir.z * c.speed;
+            }
+            // Арест
+            if (CheckCollisionCircles((Vector2){c.pos.x, c.pos.z}, 1.0f, (Vector2){player.pos.x, player.pos.z}, 1.0f)) {
+                currentState = GAME_OVER;
             }
         }
     }
-}
 
-// ==========================================
-// NAVIGATION
-// ==========================================
-
-const wchar_t* pages[] =
-{
-    L"Dashboard",
-    L"Visuals",
-    L"Aimbot",
-    L"Anti-Aim",
-    L"Movement",
-    L"Misc",
-    L"Configs"
-};
-
-void DrawSidebar(HDC dc)
-{
-    Fill(dc, 0, 0, 230, HEIGHT, SIDEBAR);
-
-    // LOGO
-
-    Rounded(dc, 20, 20, 42, 42, RED);
-
-    Text(
-        dc,
-        30,
-        30,
-        L"D",
-        WHITE,
-        fontBig
-    );
-
-    Text(
-        dc,
-        72,
-        22,
-        L"DEEBSOFTING",
-        WHITE,
-        fontTitle
-    );
-
-    Text(
-        dc,
-        72,
-        48,
-        L"PREMIUM INTERFACE",
-        GRAY,
-        fontSmall
-    );
-
-    Fill(dc, 18, 85, 194, 1, RGB(45, 45, 52));
-
-    // NAVIGATION
-
-    for (int i = 0; i < 7; i++)
-    {
-        int y = 110 + i * 58;
-
-        if (currentPage == i)
-        {
-            Rounded(
-                dc,
-                13,
-                y,
-                203,
-                45,
-                RED2
-            );
-
-            Fill(
-                dc,
-                13,
-                y + 8,
-                3,
-                29,
-                RED
-            );
+    // Рандомные покупатели (если открыт магазин)
+    if (currentState == MENU_DEALER && GetRandomValue(0, 100) > 95) {
+        // Логика продажи
+        if (player.weed > 0 || player.chem > 0) {
+            float earned = (player.weed * player.price) + (player.chem * player.price * 2);
+            player.money += earned;
+            player.weed = 0; player.chem = 0; player.heat += 5;
+            uiMessage = "Продано! +$" + std::to_string((int)earned);
         }
-
-        Text(
-            dc,
-            32,
-            y + 13,
-            pages[i],
-            currentPage == i ? WHITE : GRAY,
-            fontNormal
-        );
-    }
-
-    Fill(dc, 18, 625, 194, 1, RGB(45, 45, 52));
-
-    Text(
-        dc,
-        25,
-        642,
-        L"DEEBSOFTING 1.0",
-        GRAY,
-        fontSmall
-    );
-}
-
-// ==========================================
-// DASHBOARD
-// ==========================================
-
-void DrawDashboard(HDC dc)
-{
-    Text(
-        dc,
-        265,
-        35,
-        L"Dashboard",
-        WHITE,
-        fontTitle
-    );
-
-    Text(
-        dc,
-        265,
-        75,
-        L"Welcome to DEEBSOFTING",
-        GRAY,
-        fontNormal
-    );
-
-    // STATUS
-
-    Rounded(dc, 265, 125, 730, 105, PANEL);
-
-    Fill(dc, 265, 125, 4, 105, RED);
-
-    Text(
-        dc,
-        290,
-        150,
-        L"APPLICATION STATUS",
-        GRAY,
-        fontSmall
-    );
-
-    Text(
-        dc,
-        290,
-        180,
-        L"Interface is running",
-        GREEN,
-        fontTitle
-    );
-
-    // CARDS
-
-    const wchar_t* cardNames[] =
-    {
-        L"VISUALS",
-        L"AIMBOT",
-        L"ANTI-AIM"
-    };
-
-    for (int i = 0; i < 3; i++)
-    {
-        int x = 265 + i * 245;
-
-        Rounded(
-            dc,
-            x,
-            260,
-            225,
-            130,
-            PANEL
-        );
-
-        Text(
-            dc,
-            x + 20,
-            280,
-            cardNames[i],
-            GRAY,
-            fontSmall
-        );
-
-        Text(
-            dc,
-            x + 20,
-            320,
-            L"CONFIGURATION",
-            WHITE,
-            fontTitle
-        );
-
-        Text(
-            dc,
-            x + 20,
-            355,
-            L"Open section",
-            RED,
-            fontSmall
-        );
-    }
-
-    Rounded(dc, 265, 420, 730, 155, PANEL);
-
-    Text(
-        dc,
-        290,
-        445,
-        L"INFORMATION",
-        WHITE,
-        fontTitle
-    );
-
-    Text(
-        dc,
-        290,
-        490,
-        L"Standalone interface and local simulation.",
-        GRAY
-    );
-
-    Text(
-        dc,
-        290,
-        520,
-        L"No connection to the CS2 process.",
-        GRAY
-    );
-}
-
-// ==========================================
-// SETTINGS DRAWING
-// ==========================================
-
-void DrawSettings(HDC dc)
-{
-    Text(
-        dc,
-        265,
-        35,
-        pages[currentPage],
-        WHITE,
-        fontTitle
-    );
-
-    Text(
-        dc,
-        265,
-        75,
-        L"Customize your configuration",
-        GRAY
-    );
-
-    auto& list = settings[currentPage];
-
-    int y = 125;
-
-    for (int i = 0; i < (int)list.size(); i++)
-    {
-        Setting& s = list[i];
-
-        Rounded(
-            dc,
-            265,
-            y,
-            730,
-            55,
-            PANEL
-        );
-
-        Text(
-            dc,
-            290,
-            y + 18,
-            s.name,
-            WHITE,
-            fontNormal
-        );
-
-        if (!s.slider)
-        {
-            COLORREF color =
-                s.enabled ? RED : RGB(65, 65, 72);
-
-            Rounded(
-                dc,
-                925,
-                y + 15,
-                48,
-                25,
-                color
-            );
-
-            int circleX =
-                s.enabled ? 951 : 929;
-
-            HBRUSH brush =
-                CreateSolidBrush(WHITE);
-
-            HBRUSH old =
-                (HBRUSH)SelectObject(dc, brush);
-
-            HPEN pen = CreatePen(
-                PS_NULL,
-                0,
-                WHITE
-            );
-
-            HPEN oldPen =
-                (HPEN)SelectObject(dc, pen);
-
-            Ellipse(
-                dc,
-                circleX,
-                y + 18,
-                circleX + 19,
-                y + 37
-            );
-
-            SelectObject(dc, old);
-            SelectObject(dc, oldPen);
-
-            DeleteObject(brush);
-            DeleteObject(pen);
-        }
-        else
-        {
-            Text(
-                dc,
-                900,
-                y + 17,
-                to_wstring(s.value),
-                RED,
-                fontNormal
-            );
-
-            Fill(
-                dc,
-                750,
-                y + 26,
-                130,
-                4,
-                RGB(65, 65, 72)
-            );
-
-            int pos =
-                750 +
-                (s.value - s.minimum) * 130 /
-                max(1, s.maximum - s.minimum);
-
-            Fill(
-                dc,
-                750,
-                y + 26,
-                pos - 750,
-                4,
-                RED
-            );
-
-            Rounded(
-                dc,
-                pos - 6,
-                y + 19,
-                12,
-                18,
-                RED
-            );
-        }
-
-        y += 68;
-    }
-
-    if (currentPage == 6)
-    {
-        Text(
-            dc,
-            290,
-            610,
-            L"Configuration is saved in deebsofting.ini",
-            GRAY,
-            fontSmall
-        );
     }
 }
 
-// ==========================================
-// PAINT
-// ==========================================
+// --- РИСОВАНИЕ ---
+void DrawHumanoid(Vector3 pos, float rot, float time, bool walking, Color c) {
+    rlPushMatrix();
+    rlTranslatef(pos.x, pos.y, pos.z);
+    rlRotatef(rot, 0, 1, 0);
+    
+    float leg = walking ? sinf(time) * 30 : 0;
+    float arm = walking ? sinf(time) * 20 : 0;
 
-void DrawInterface(HDC dc)
-{
-    Fill(dc, 0, 0, WIDTH, HEIGHT, BG);
+    DrawCube((Vector3){0, 1, 0}, 0.8f, 1.2f, 0.4f, c); // Торс
+    DrawCube((Vector3){0, 1.9f, 0}, 0.5f, 0.5f, 0.5f, BEIGE); // Голова
+    DrawCube((Vector3){0, 2.15f, 0}, 0.55f, 0.1f, 0.55f, BLACK); // Волосы
 
-    DrawSidebar(dc);
-
-    if (currentPage == 0)
-        DrawDashboard(dc);
-    else
-        DrawSettings(dc);
-
-    // TOP RIGHT STATUS
-
-    Rounded(dc, 850, 20, 145, 32, PANEL2);
-
-    Text(
-        dc,
-        870,
-        28,
-        L"●  ONLINE",
-        GREEN,
-        fontSmall
-    );
+    rlPushMatrix(); rlTranslatef(-0.55f, 1.3f, 0); rlRotatef(arm, 1, 0, 0); DrawCube((Vector3){0, -0.4f, 0}, 0.2f, 0.8f, 0.2f, c); rlPopMatrix();
+    rlPushMatrix(); rlTranslatef(0.55f, 1.3f, 0); rlRotatef(-arm, 1, 0, 0); DrawCube((Vector3){0, -0.4f, 0}, 0.2f, 0.8f, 0.2f, c); rlPopMatrix();
+    rlPushMatrix(); rlTranslatef(-0.2f, 0.5f, 0); rlRotatef(leg, 1, 0, 0); DrawCube((Vector3){0, -0.5f, 0}, 0.3f, 0.9f, 0.3f, DARKBLUE); rlPopMatrix();
+    rlPushMatrix(); rlTranslatef(0.2f, 0.5f, 0); rlRotatef(-leg, 1, 0, 0); DrawCube((Vector3){0, -0.5f, 0}, 0.3f, 0.9f, 0.3f, DARKBLUE); rlPopMatrix();
+    
+    rlPopMatrix();
 }
 
-// ==========================================
-// MOUSE
-// ==========================================
+void DrawWorld() {
+    DrawPlane((Vector3){0,0,0}, (Vector2){200,200}, DARKGRAY);
 
-void HandleClick(int x, int y)
-{
-    // SIDEBAR
-
-    if (x < 230)
-    {
-        if (y >= 110 && y < 110 + 7 * 58)
-        {
-            currentPage =
-                (y - 110) / 58;
-
-            InvalidateRect(hwnd, nullptr, TRUE);
+    for (auto& b : buildings) {
+        DrawCube(b.pos, b.size.x, b.size.y, b.size.z, b.color);
+        DrawCubeWires(b.pos, b.size.x, b.size.y, b.size.z, BLACK);
+        if (b.name != "GARAGE" && b.name != "BUILDING") {
+            DrawText3D(GetFontDefault(), b.name.c_str(), (Vector3){b.pos.x - 1, b.pos.y + 3, b.pos.z}, 1.0f, WHITE);
         }
-
-        return;
     }
 
-    if (currentPage == 0)
-        return;
-
-    auto& list = settings[currentPage];
-
-    int row = (y - 125) / 68;
-
-    if (row < 0 || row >= (int)list.size())
-        return;
-
-    Setting& s = list[row];
-
-    if (!s.slider)
-    {
-        s.enabled = !s.enabled;
-    }
-    else
-    {
-        int newValue =
-            s.minimum +
-            (x - 750) * (s.maximum - s.minimum) / 130;
-
-        s.value = max(
-            s.minimum,
-            min(s.maximum, newValue)
-        );
+    for (auto& pl : plants) {
+        if (pl.planted) {
+            float h = pl.growth * 2.0f;
+            DrawCube((Vector3){pl.pos.x, h/2, pl.pos.z}, 0.6f, h, 0.6f, pl.ready ? LIME : DARKGREEN);
+        } else {
+            DrawCube((Vector3){pl.pos.x, 0.1f, pl.pos.z}, 1, 0.2f, 1, BROWN);
+        }
     }
 
-    SaveConfig();
+    DrawHumanoid(player.pos, player.rotation, player.walkTime, player.isWalking, RED);
 
-    InvalidateRect(hwnd, nullptr, TRUE);
+    if (player.heat > 50) {
+        for (auto& c : cops) {
+            DrawHumanoid(c.pos, 0, 0, true, BLUE);
+        }
+    }
 }
 
-// ==========================================
-// WINDOW PROCEDURE
-// ==========================================
+void DrawUI() {
+    DrawRectangle(0, 0, SCREEN_W, 60, Fade(BLACK, 0.8f));
+    DrawText(TextFormat("$%d | Сем: %d | Трава: %d | Хим: %d | Микс: %d", (int)player.money, player.seeds, player.weed, player.chem, player.mixes), 20, 20, 20, GREEN);
+    DrawText(TextFormat("Оборудование: %d", player.equipLevel), 600, 20, 20, SKYBLUE);
+    
+    // Розыск
+    DrawRectangle(1000, 15, 200, 30, DARKGRAY);
+    DrawRectangle(1000, 15, (int)(player.heat * 2), 30, RED);
+    DrawText("HEAT", 1050, 20, 20, WHITE);
 
-LRESULT CALLBACK WindowProc(
-    HWND window,
-    UINT msg,
-    WPARAM wParam,
-    LPARAM lParam
-)
-{
-    switch (msg)
-    {
-    case WM_PAINT:
-    {
-        PAINTSTRUCT ps;
+    DrawRectangle(0, SCREEN_H - 50, SCREEN_W, 50, Fade(BLACK, 0.8f));
+    DrawText(uiMessage.c_str(), 20, SCREEN_H - 35, 20, YELLOW);
+    DrawText("[P] Телефон | [F5] Сохранить | [F9] Загрузить", 800, SCREEN_H - 35, 16, GRAY);
 
-        HDC dc = BeginPaint(window, &ps);
+    // Меню
+    if (currentState == MENU_SHOP) {
+        DrawRectangle(SCREEN_W/2 - 200, SCREEN_H/2 - 200, 400, 400, Fade(BLACK, 0.9f));
+        DrawRectangleLines(SCREEN_W/2 - 200, SCREEN_H/2 - 200, 400, 400, YELLOW);
+        DrawText("МАГАЗИН", SCREEN_W/2 - 50, SCREEN_H/2 - 170, 30, YELLOW);
+        DrawText("[1] 5 семян ($100)", SCREEN_W/2 - 150, SCREEN_H/2 - 100, 20, WHITE);
+        DrawText("[2] Лабораторный стол ($500)", SCREEN_W/2 - 150, SCREEN_H/2 - 60, 20, WHITE);
+        DrawText("[ESC] Выйти", SCREEN_W/2 - 150, SCREEN_H/2 + 100, 20, GRAY);
 
-        HDC memory = CreateCompatibleDC(dc);
-
-        HBITMAP bitmap = CreateCompatibleBitmap(
-            dc,
-            WIDTH,
-            HEIGHT
-        );
-
-        HBITMAP old =
-            (HBITMAP)SelectObject(memory, bitmap);
-
-        DrawInterface(memory);
-
-        BitBlt(
-            dc,
-            0,
-            0,
-            WIDTH,
-            HEIGHT,
-            memory,
-            0,
-            0,
-            SRCCOPY
-        );
-
-        SelectObject(memory, old);
-
-        DeleteObject(bitmap);
-        DeleteDC(memory);
-
-        EndPaint(window, &ps);
-
-        return 0;
+        if (IsKeyPressed(KEY_ONE) && player.money >= 100) { player.money -= 100; player.seeds += 5; uiMessage = "Куплено 5 семян."; }
+        if (IsKeyPressed(KEY_TWO) && player.money >= 500) { player.money -= 500; player.equipLevel = 1; uiMessage = "Оборудование куплено."; }
+        if (IsKeyPressed(KEY_ESCAPE)) currentState = EXPLORING;
     }
 
-    case WM_LBUTTONDOWN:
-    {
-        int x = LOWORD(lParam);
-        int y = HIWORD(lParam);
+    if (currentState == MENU_LAB) {
+        DrawRectangle(SCREEN_W/2 - 200, SCREEN_H/2 - 200, 400, 400, Fade(BLACK, 0.9f));
+        DrawRectangleLines(SCREEN_W/2 - 200, SCREEN_H/2 - 200, 400, 400, BLUE);
+        DrawText("ЛАБОРАТОРИЯ", SCREEN_W/2 - 70, SCREEN_H/2 - 170, 30, BLUE);
+        DrawText("[1] Сварить химию (5 травы)", SCREEN_W/2 - 150, SCREEN_H/2 - 100, 20, WHITE);
+        DrawText("[ESC] Выйти", SCREEN_W/2 - 150, SCREEN_H/2 + 100, 20, GRAY);
 
-        HandleClick(x, y);
-
-        return 0;
+        if (player.equipLevel == 0) DrawText("НУЖНО ОБОРУДОВАНИЕ!", SCREEN_W/2 - 100, SCREEN_H/2, 20, RED);
+        else if (IsKeyPressed(KEY_ONE) && player.weed >= 5) { player.weed -= 5; player.chem++; uiMessage = "Синтез удался!"; }
+        if (IsKeyPressed(KEY_ESCAPE)) currentState = EXPLORING;
     }
 
-    case WM_HOTKEY:
-    {
-        if (wParam == 1)
-        {
-            menuVisible = !menuVisible;
-
-            ShowWindow(
-                window,
-                menuVisible ? SW_SHOW : SW_HIDE
-            );
-        }
-
-        if (wParam == 2)
-        {
-            ShowWindow(window, SW_HIDE);
-            menuVisible = false;
-        }
-
-        if (wParam == 3)
-        {
-            DestroyWindow(window);
-        }
-
-        return 0;
+    if (currentState == MENU_DEALER) {
+        DrawRectangle(SCREEN_W/2 - 200, SCREEN_H/2 - 200, 400, 400, Fade(BLACK, 0.9f));
+        DrawRectangleLines(SCREEN_W/2 - 200, SCREEN_H/2 - 200, 400, 400, DARKGREEN);
+        DrawText("ТОРГОВЛЯ", SCREEN_W/2 - 60, SCREEN_H/2 - 170, 30, DARKGREEN);
+        DrawText("Товар уходит сам в фоне.", SCREEN_W/2 - 150, SCREEN_H/2 - 100, 20, WHITE);
+        DrawText("[ESC] Выйти", SCREEN_W/2 - 150, SCREEN_H/2 + 100, 20, GRAY);
+        if (IsKeyPressed(KEY_ESCAPE)) currentState = EXPLORING;
     }
 
-    case WM_DESTROY:
-        PostQuitMessage(0);
-        return 0;
+    if (currentState == MENU_PHONE) {
+        DrawRectangle(SCREEN_W/2 - 200, SCREEN_H/2 - 200, 400, 400, Fade(BLACK, 0.95f));
+        DrawRectangleLines(SCREEN_W/2 - 200, SCREEN_H/2 - 200, 400, 400, GREEN);
+        DrawText("ТЕЛЕФОН", SCREEN_W/2 - 50, SCREEN_H/2 - 170, 30, GREEN);
+        DrawText("Стрелки: изменить цену", SCREEN_W/2 - 150, SCREEN_H/2 - 100, 20, WHITE);
+        DrawText(TextFormat("Цена: $%d", (int)player.price), SCREEN_W/2 - 150, SCREEN_H/2 - 50, 24, YELLOW);
+        DrawText("[ESC] Выйти", SCREEN_W/2 - 150, SCREEN_H/2 + 100, 20, GRAY);
+
+        if (IsKeyPressed(KEY_LEFT) && player.price > 10) player.price -= 10;
+        if (IsKeyPressed(KEY_RIGHT) && player.price < 300) player.price += 10;
+        if (IsKeyPressed(KEY_ESCAPE)) currentState = EXPLORING;
     }
 
-    return DefWindowProcW(
-        window,
-        msg,
-        wParam,
-        lParam
-    );
+    if (currentState == GAME_OVER) {
+        DrawRectangle(0, 0, SCREEN_W, SCREEN_H, Fade(BLACK, 0.9f));
+        DrawText("ТЕБЯ ЗАКРЫЛИ!", SCREEN_W/2 - 200, SCREEN_H/2 - 50, 40, RED);
+        DrawText("[ESC] Начать заново", SCREEN_W/2 - 150, SCREEN_H/2 + 50, 20, WHITE);
+        if (IsKeyPressed(KEY_ESCAPE)) { InitGame(); currentState = EXPLORING; }
+    }
 }
 
-// ==========================================
-// MAIN
-// ==========================================
+// --- ГЛАВНЫЙ ЦИКЛ ---
+int main() {
+    InitWindow(SCREEN_W, SCREEN_H, "Underworld Business - Full Game");
+    SetTargetFPS(60);
+    DisableCursor();
+    
+    camera.up = (Vector3){ 0, 1, 0 }; camera.fovy = 60; camera.projection = CAMERA_PERSPECTIVE;
+    InitGame();
 
-int WINAPI WinMain(
-    HINSTANCE instance,
-    HINSTANCE,
-    LPSTR,
-    int
-)
-{
-    Initialize();
-    LoadConfig();
+    while (!WindowShouldClose()) {
+        UpdatePlayer();
+        UpdateWorld();
 
-    fontNormal = CreateFontW(
-        17, 0, 0, 0, FW_NORMAL,
-        FALSE, FALSE, FALSE,
-        DEFAULT_CHARSET,
-        OUT_DEFAULT_PRECIS,
-        CLIP_DEFAULT_PRECIS,
-        CLEARTYPE_QUALITY,
-        DEFAULT_PITCH,
-        L"Segoe UI"
-    );
-
-    fontSmall = CreateFontW(
-        12, 0, 0, 0, FW_NORMAL,
-        FALSE, FALSE, FALSE,
-        DEFAULT_CHARSET,
-        OUT_DEFAULT_PRECIS,
-        CLIP_DEFAULT_PRECIS,
-        CLEARTYPE_QUALITY,
-        DEFAULT_PITCH,
-        L"Segoe UI"
-    );
-
-    fontTitle = CreateFontW(
-        24, 0, 0, 0, FW_BOLD,
-        FALSE, FALSE, FALSE,
-        DEFAULT_CHARSET,
-        OUT_DEFAULT_PRECIS,
-        CLIP_DEFAULT_PRECIS,
-        CLEARTYPE_QUALITY,
-        DEFAULT_PITCH,
-        L"Segoe UI"
-    );
-
-    fontBig = CreateFontW(
-        32, 0, 0, 0, FW_BOLD,
-        FALSE, FALSE, FALSE,
-        DEFAULT_CHARSET,
-        OUT_DEFAULT_PRECIS,
-        CLIP_DEFAULT_PRECIS,
-        CLEARTYPE_QUALITY,
-        DEFAULT_PITCH,
-        L"Segoe UI"
-    );
-
-    WNDCLASSW wc{};
-
-    wc.lpfnWndProc = WindowProc;
-    wc.hInstance = instance;
-    wc.lpszClassName = L"DEEBSOFTING_WINDOW";
-    wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-    wc.hbrBackground = CreateSolidBrush(BG);
-
-    RegisterClassW(&wc);
-
-    hwnd = CreateWindowExW(
-        0,
-        wc.lpszClassName,
-        L"DEEBSOFTING",
-        WS_OVERLAPPEDWINDOW & ~WS_MAXIMIZEBOX,
-        CW_USEDEFAULT,
-        CW_USEDEFAULT,
-        WIDTH,
-        HEIGHT,
-        nullptr,
-        nullptr,
-        instance,
-        nullptr
-    );
-
-    if (!hwnd)
-        return 1;
-
-    RegisterHotKey(hwnd, 1, 0, VK_INSERT);
-    RegisterHotKey(hwnd, 2, 0, VK_DELETE);
-    RegisterHotKey(hwnd, 3, 0, VK_END);
-
-    ShowWindow(hwnd, SW_SHOW);
-    UpdateWindow(hwnd);
-
-    MSG msg{};
-
-    while (GetMessageW(&msg, nullptr, 0, 0))
-    {
-        TranslateMessage(&msg);
-        DispatchMessageW(&msg);
+        BeginDrawing();
+        ClearBackground(SKYBLUE);
+        BeginMode3D(camera);
+        DrawWorld();
+        EndMode3D();
+        DrawUI();
+        EndDrawing();
     }
 
-    UnregisterHotKey(hwnd, 1);
-    UnregisterHotKey(hwnd, 2);
-    UnregisterHotKey(hwnd, 3);
-
-    DeleteObject(fontNormal);
-    DeleteObject(fontSmall);
-    DeleteObject(fontTitle);
-    DeleteObject(fontBig);
-
+    CloseWindow();
     return 0;
 }
